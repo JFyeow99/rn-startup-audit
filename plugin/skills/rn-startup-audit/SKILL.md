@@ -14,35 +14,46 @@ Work in this order. Measuring first matters: it tells you the ceiling on what mo
 The checks run through the `rn-startup-audit` command-line tool, published on npm ([source](https://github.com/JFyeow99/rn-startup-audit/tree/main/cli)). It needs Node 18+ and has no dependencies of its own; `check-lazy` loads `@babel/core` and `metro-transform-plugins` from the target project. Run it with `npx`, pinned to the version this skill was written for, and tell the user the first run downloads it from npm:
 
 ```
-npx rn-startup-audit@0.1.0 <command> ...
+npx rn-startup-audit@0.2.0 <command> ...
 ```
 
 | Command | What it does |
 |---|---|
 | `scan <srcDir>` | Static scan. Lists every `export * from`, `export * as ns from` and `export { default ... } from` — the re-export forms that stay eager — grouped by file. `--json` for machine output. |
 | `check-lazy <projectRoot> <file...>` | Compiles files with the project's Babel config, then Metro's inline-requires plugin in a second pass (as Metro does), and lists `require()` calls left at module scope. Ground truth for "is this lazy?". Add `--import-support` if the project's metro config sets `experimentalImportSupport: true`. |
-| `coldstart <applicationId> [runs]` | Force-stops and cold-starts an installed Android app N times (default 10). Reports median first native frame (`am start -W` TotalTime) and median time to React Native's `Running "<app>"` log line. |
+| `coldstart <applicationId> [runs] [--marker <text>]` | Force-stops and cold-starts an installed Android app N times (default 10). Reports median first native frame (`am start -W` TotalTime), median time to React Native's `Running "<app>"` log line and, with `--marker`, median time to the first log line containing `<text>`. |
 
 ## Step 1: Baseline cold start
 
 Ask the user to install a **release** build on a device or emulator; debug builds load JS from Metro and their timings mean nothing for startup. Builds are slow and the user usually wants to run them, so propose the command rather than starting it unless told otherwise.
 
+First add a marker to the first screen the user actually sees (usually home or login, not a splash), in its first effect, and keep it in for both the before and after builds:
+
+```js
+useEffect(() => {
+  console.log('[startup] first screen');
+}, []);
+```
+
+React Native logs `Running "<app>"` before anything renders. A module made lazy often still loads during the first render, just after that line, so `Running` can improve while the user waits just as long. The marker catches that.
+
 Android:
 
 ```
-npx rn-startup-audit@0.1.0 coldstart com.example.app 10
+npx rn-startup-audit@0.2.0 coldstart com.example.app 10 --marker "[startup] first screen"
 ```
 
-It needs `adb` on PATH and exactly one device connected. If the `Running "..."` line never appears, the release build is probably stripping `console.*` (e.g. `babel-plugin-transform-remove-console`); first-frame numbers are still valid.
+It needs `adb` on PATH and exactly one device connected. If the `Running "..."` or marker line never appears, the release build is probably stripping `console.*` (e.g. `babel-plugin-transform-remove-console`); first-frame numbers are still valid, but use a native log or keep `console.log` for this build.
 
-iOS has no equivalent command. Use Xcode Instruments' App Launch template, or log `performance.now()` in the root component's first effect, and take the median of 10 cold launches.
+iOS has no equivalent command. Use Xcode Instruments' App Launch template, or log `performance.now()` in the first screen's first effect, and take the median of 10 cold launches.
 
-Read the two numbers:
+Read the three numbers:
 
 - **First native frame** – native startup, mostly not JS.
 - **JS `Running`** – the bundle has loaded and `index.js` has run up to `AppRegistry.runApplication`.
+- **Marker** – the first screen has mounted. This is the number the user feels and the one that decides whether a fix worked.
 
-The gap between them is roughly the most that loading fewer modules can save. If it's under ~150 ms, say so and stop: module work isn't the bottleneck.
+The gap between first frame and the marker is roughly the most that loading fewer modules can save, since modules load both before `Running` and during the first render. It also includes rendering and any data fetching, so split it: first frame → `Running` is bundle loading, `Running` → marker is the first render. If the whole gap is under ~150 ms, say so and stop: module work isn't the bottleneck. Without a marker, use first frame → `Running`, and say the number misses anything loaded during the first render.
 
 ## Step 2: Find what loads at startup
 
@@ -65,10 +76,12 @@ The app-file list is the startup set. Save it — you'll compare against it afte
 **Static (where to look).**
 
 ```
-npx rn-startup-audit@0.1.0 scan src
+npx rn-startup-audit@0.2.0 scan src
 ```
 
 Each listed line loads its whole target eagerly as soon as anything imports that file.
+
+`scan` only finds re-exports. A default import (`import Heavy from './heavy'`) is just as eager but too common to list usefully; find those in the runtime list instead, and confirm with `check-lazy` on the importing file.
 
 Also watch the Metro console for `Require cycle:` warnings. Cycles through a barrel are common and usually fix themselves when the importer imports the file directly instead of through the barrel.
 
@@ -88,7 +101,7 @@ Present the ranked list to the user with the reason for each, and ask before edi
 Check what's really eager before and after each change:
 
 ```
-npx rn-startup-audit@0.1.0 check-lazy . src/hooks/index.js src/screens/Home.js
+npx rn-startup-audit@0.2.0 check-lazy . src/hooks/index.js src/screens/Home.js
 ```
 
 How each form compiles with React Native's default config (`inlineRequires: true`, `experimentalImportSupport: false`):
@@ -116,7 +129,7 @@ Convert one barrel at a time and run `check-lazy` on the barrel after each. Jest
 ## Step 5: Prove it
 
 1. Re-run the Step 2 runtime snippet and diff the startup set against the saved one. Fewer app files means the change took effect; no change means something else still imports the module eagerly — run `check-lazy` on its importers.
-2. Ask for a new release build and re-run Step 1 with the same device and run count.
+2. Ask for a new release build and re-run Step 1 with the same device, run count and marker. Judge the change by the marker: if `Running` dropped but the marker didn't, the work only moved into the first render.
 
 Report in this shape:
 
@@ -127,6 +140,7 @@ Report in this shape:
 |---|---|---|
 | First native frame (median, n=10) | 880 ms | 875 ms |
 | JS "Running" (median, n=10) | 1620 ms | 1410 ms |
+| First screen marker (median, n=10) | 2150 ms | 1990 ms |
 | Modules initialized at startup | 1900 | 1450 |
 | App files at startup | 160 | 90 |
 

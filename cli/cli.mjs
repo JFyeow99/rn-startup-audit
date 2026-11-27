@@ -11,8 +11,9 @@ const USAGE = `usage:
       list re-exports Metro can't make lazy (export *, export * as, export { default })
   rn-startup-audit check-lazy <projectRoot> <file...> [--import-support]
       compile like Metro and list require() calls left at module scope
-  rn-startup-audit coldstart <applicationId> [runs=10]
-      cold-start an installed Android app over adb; median first frame and JS start
+  rn-startup-audit coldstart <applicationId> [runs=10] [--marker <text>]
+      cold-start an installed Android app over adb; median first frame, JS start,
+      and time to the first log line containing <text> (e.g. one logged by the first screen)
   rn-startup-audit self-test`;
 
 // ---------- scan ----------
@@ -128,20 +129,26 @@ export const median = (xs) => {
 
 export const parseTotalTime = (amOutput) => Number(amOutput.match(/TotalTime:\s*(\d+)/)?.[1] ?? NaN);
 
-// ms from the launch intent to RN's `Running "<app>"` log line, from `logcat -v epoch`
-export function parseJsStart(logcat, pkg) {
+// ms from the launch intent to the first JS log line containing `needle`, from `logcat -v epoch`
+export function parseLogTime(logcat, pkg, needle) {
   let start;
   for (const line of logcat.split(/\r?\n/)) {
     const t = Number(line.match(/^\s*(\d+\.\d+)\s/)?.[1]);
     if (!t) continue;
     if (start === undefined && /START u\d+/.test(line) && line.includes(pkg)) start = t;
-    else if (start !== undefined && /Running "/.test(line)) return Math.round((t - start) * 1000);
+    // system lines like "Displayed <pkg>/..." would otherwise match a marker that overlaps the package name
+    else if (start !== undefined && /\sReactNativeJS:/.test(line) && line.includes(needle)) return Math.round((t - start) * 1000);
   }
   return NaN;
 }
 
-function coldstart([pkg, runsArg = '10']) {
-  if (!pkg) usage();
+function coldstart(args) {
+  const markerAt = args.indexOf('--marker');
+  const marker = markerAt >= 0 ? args[markerAt + 1] : undefined;
+  if (markerAt >= 0 && !marker) usage();
+  const [pkg, runsArg = '10'] = args.filter((_, i) => markerAt < 0 || (i !== markerAt && i !== markerAt + 1));
+  const runs = Number(runsArg);
+  if (!pkg || !Number.isInteger(runs) || runs < 1) usage();
   const adb = (...a) => execFileSync('adb', a, { encoding: 'utf8' });
   const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
   const activity = adb('shell', 'cmd', 'package', 'resolve-activity', '--brief', pkg).trim().split(/\r?\n/).pop();
@@ -152,24 +159,31 @@ function coldstart([pkg, runsArg = '10']) {
 
   const frame = [];
   const js = [];
-  for (let i = 1; i <= Number(runsArg); i++) {
+  const marked = [];
+  const ms = (x) => (Number.isNaN(x) ? 'not seen' : `${x} ms`);
+  for (let i = 1; i <= runs; i++) {
     adb('shell', 'am', 'force-stop', pkg);
     sleep(1500);
     adb('logcat', '-c');
     const total = parseTotalTime(adb('shell', 'am', 'start', '-W', '-n', activity));
     let jsStart = NaN;
-    for (let tries = 0; tries < 30 && Number.isNaN(jsStart); tries++) {
+    let markerTime = NaN;
+    for (let tries = 0; tries < 30 && Number.isNaN(marker ? markerTime : jsStart); tries++) {
       sleep(500);
-      jsStart = parseJsStart(adb('logcat', '-d', '-v', 'epoch', '-s', 'ActivityTaskManager:I', 'ActivityManager:I', 'ReactNativeJS:I'), pkg);
+      const log = adb('logcat', '-d', '-v', 'epoch', '-s', 'ActivityTaskManager:I', 'ActivityManager:I', 'ReactNativeJS:I');
+      jsStart = parseLogTime(log, pkg, 'Running "');
+      if (marker) markerTime = parseLogTime(log, pkg, marker);
     }
     frame.push(total);
     if (!Number.isNaN(jsStart)) js.push(jsStart);
-    console.log(`run ${i}: first frame ${total} ms, JS running ${Number.isNaN(jsStart) ? 'not seen' : `${jsStart} ms`}`);
+    if (!Number.isNaN(markerTime)) marked.push(markerTime);
+    console.log(`run ${i}: first frame ${total} ms, JS running ${ms(jsStart)}${marker ? `, marker ${ms(markerTime)}` : ''}`);
   }
 
   const summary = (xs) => `median ${median(xs)} ms (min ${Math.min(...xs)}, max ${Math.max(...xs)}, n=${xs.length})`;
   console.log(`\nfirst native frame: ${summary(frame)}`);
   console.log(js.length ? `JS "Running":      ${summary(js)}` : 'JS "Running" line never appeared (console stripped in release?)');
+  if (marker) console.log(marked.length ? `marker:            ${summary(marked)}` : `"${marker}" never appeared (console stripped in release?)`);
 }
 
 // ---------- self-test ----------
@@ -199,8 +213,15 @@ function selfTest() {
     '  1732700000.100  1  1 I ActivityTaskManager: START u0 {flg=0x10000000 cmp=com.acme/.MainActivity}',
     '  1732700001.804  2  2 I ReactNativeJS: Running "Acme"',
   ].join('\n');
-  assert.equal(parseJsStart(log, 'com.acme'), 1704);
-  assert.ok(Number.isNaN(parseJsStart(log, 'com.other')));
+  assert.equal(parseLogTime(log, 'com.acme', 'Running "'), 1704);
+  assert.ok(Number.isNaN(parseLogTime(log, 'com.other', 'Running "')));
+  assert.equal(parseLogTime(`${log}\n  1732700002.350  2  2 I ReactNativeJS: [startup] home ready`, 'com.acme', '[startup] home ready'), 2250);
+  const withSystem = [
+    '  1732700000.100  1  1 I ActivityTaskManager: START u0 {cmp=com.acme/.MainActivity}',
+    '  1732700001.000  1  1 I ActivityTaskManager: Displayed com.acme/.MainActivity: +900ms',
+    '  1732700001.600  2  2 I ReactNativeJS: acme ready',
+  ].join('\n');
+  assert.equal(parseLogTime(withSystem, 'com.acme', 'acme'), 1500);
   console.log('self-test ok');
 }
 

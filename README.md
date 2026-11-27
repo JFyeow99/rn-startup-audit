@@ -28,12 +28,12 @@ Then ask Claude something like "why is my app slow to start?" or "audit my barre
 - `cli/`: the `rn-startup-audit` command-line tool on npm, which the skill runs with `npx`:
   - `scan`: static scan for eager re-exports
   - `check-lazy`: compiles files the way Metro does and lists the requires that stay eager
-  - `coldstart`: N cold starts over adb, median first frame and JS start
+  - `coldstart`: N cold starts over adb, median first frame, JS start and an optional first-screen marker
 
 The CLI works without Claude too:
 
 ```
-npx rn-startup-audit@0.1.0 scan src
+npx rn-startup-audit@0.2.0 scan src
 ```
 
 Requires Node 18+, a Metro-based React Native project (bare or Expo), and `adb` for Android measurements. iOS measurement is guided, not scripted.

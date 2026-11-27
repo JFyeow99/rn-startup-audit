@@ -9,15 +9,19 @@ Metro's `inlineRequires` (on by default in React Native's metro config) moves ea
 
 Work in this order. Measuring first matters: it tells you the ceiling on what module-loading work can save, and stops you spending a day on a fix worth 20 ms.
 
-## Scripts
+## Tools
 
-All scripts are Node (18+) with no dependencies of their own. `check-lazy.mjs` loads `@babel/core` and `metro-transform-plugins` from the target project.
+The checks run through the `rn-startup-audit` command-line tool, published on npm ([source](https://github.com/JFyeow99/rn-startup-audit/tree/main/cli)). It needs Node 18+ and has no dependencies of its own; `check-lazy` loads `@babel/core` and `metro-transform-plugins` from the target project. Run it with `npx`, pinned to the version this skill was written for, and tell the user the first run downloads it from npm:
 
-| Script | What it does |
+```
+npx rn-startup-audit@0.1.0 <command> ...
+```
+
+| Command | What it does |
 |---|---|
-| `scripts/scan-barrels.mjs <srcDir>` | Static scan. Lists every `export * from`, `export * as ns from` and `export { default ... } from` — the re-export forms that stay eager — grouped by file. `--json` for machine output. |
-| `scripts/check-lazy.mjs <projectRoot> <file...>` | Compiles files with the project's Babel config, then Metro's inline-requires plugin in a second pass (as Metro does), and lists `require()` calls left at module scope. Ground truth for "is this lazy?". Add `--import-support` if the project's metro config sets `experimentalImportSupport: true`. |
-| `scripts/coldstart-android.mjs <applicationId> [runs]` | Force-stops and cold-starts an installed Android app N times (default 10). Reports median first native frame (`am start -W` TotalTime) and median time to React Native's `Running "<app>"` log line. |
+| `scan <srcDir>` | Static scan. Lists every `export * from`, `export * as ns from` and `export { default ... } from` — the re-export forms that stay eager — grouped by file. `--json` for machine output. |
+| `check-lazy <projectRoot> <file...>` | Compiles files with the project's Babel config, then Metro's inline-requires plugin in a second pass (as Metro does), and lists `require()` calls left at module scope. Ground truth for "is this lazy?". Add `--import-support` if the project's metro config sets `experimentalImportSupport: true`. |
+| `coldstart <applicationId> [runs]` | Force-stops and cold-starts an installed Android app N times (default 10). Reports median first native frame (`am start -W` TotalTime) and median time to React Native's `Running "<app>"` log line. |
 
 ## Step 1: Baseline cold start
 
@@ -26,12 +30,12 @@ Ask the user to install a **release** build on a device or emulator; debug build
 Android:
 
 ```
-node scripts/coldstart-android.mjs com.example.app 10
+npx rn-startup-audit@0.1.0 coldstart com.example.app 10
 ```
 
 It needs `adb` on PATH and exactly one device connected. If the `Running "..."` line never appears, the release build is probably stripping `console.*` (e.g. `babel-plugin-transform-remove-console`); first-frame numbers are still valid.
 
-iOS has no equivalent script. Use Xcode Instruments' App Launch template, or log `performance.now()` in the root component's first effect, and take the median of 10 cold launches.
+iOS has no equivalent command. Use Xcode Instruments' App Launch template, or log `performance.now()` in the root component's first effect, and take the median of 10 cold launches.
 
 Read the two numbers:
 
@@ -61,7 +65,7 @@ The app-file list is the startup set. Save it — you'll compare against it afte
 **Static (where to look).**
 
 ```
-node scripts/scan-barrels.mjs src
+npx rn-startup-audit@0.1.0 scan src
 ```
 
 Each listed line loads its whole target eagerly as soon as anything imports that file.
@@ -84,7 +88,7 @@ Present the ranked list to the user with the reason for each, and ask before edi
 Check what's really eager before and after each change:
 
 ```
-node scripts/check-lazy.mjs . src/hooks/index.js src/screens/Home.js
+npx rn-startup-audit@0.1.0 check-lazy . src/hooks/index.js src/screens/Home.js
 ```
 
 How each form compiles with React Native's default config (`inlineRequires: true`, `experimentalImportSupport: false`):
@@ -107,11 +111,11 @@ Fixes:
 - `export * as api from './api'` has no lazy form. Leave it unless the target is heavy; then import the target file directly where it's needed.
 - For a heavy module only one screen needs, import it directly from its file in that screen and drop it from the shared barrel.
 
-Convert one barrel at a time and run `check-lazy.mjs` on the barrel after each. Jest doesn't use inline requires, so component tests that mock a barrel keep working unchanged.
+Convert one barrel at a time and run `check-lazy` on the barrel after each. Jest doesn't use inline requires, so component tests that mock a barrel keep working unchanged.
 
 ## Step 5: Prove it
 
-1. Re-run the Step 2 runtime snippet and diff the startup set against the saved one. Fewer app files means the change took effect; no change means something else still imports the module eagerly — run `check-lazy.mjs` on its importers.
+1. Re-run the Step 2 runtime snippet and diff the startup set against the saved one. Fewer app files means the change took effect; no change means something else still imports the module eagerly — run `check-lazy` on its importers.
 2. Ask for a new release build and re-run Step 1 with the same device and run count.
 
 Report in this shape:

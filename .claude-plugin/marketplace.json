@@ -6,7 +6,7 @@
   "plugins": [
     {
       "name": "rn-startup-audit",
-      "source": "./",
+      "source": "./plugin",
       "description": "Find and fix React Native modules that load eagerly at startup, with before/after cold-start measurements."
     }
   ],

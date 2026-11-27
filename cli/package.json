@@ -1,0 +1,34 @@
+{
+  "name": "rn-startup-audit",
+  "version": "0.1.0",
+  "description": "Find React Native modules that load eagerly at startup (barrel re-exports, default imports) and time Android cold starts.",
+  "type": "module",
+  "bin": {
+    "rn-startup-audit": "cli.mjs"
+  },
+  "files": [
+    "cli.mjs"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node cli.mjs self-test"
+  },
+  "keywords": [
+    "react-native",
+    "metro",
+    "performance",
+    "startup",
+    "barrel-files",
+    "inline-requires"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/JFyeow99/rn-startup-audit.git",
+    "directory": "cli"
+  },
+  "homepage": "https://github.com/JFyeow99/rn-startup-audit#readme",
+  "license": "MIT",
+  "author": "JFyeow99"
+}

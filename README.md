@@ -16,7 +16,7 @@ So a tiny hook exported from the same `hooks/index.js` as a camera or ML hook ca
 ## Install
 
 ```
-/plugin marketplace add <github-user>/rn-startup-audit
+/plugin marketplace add JFyeow99/rn-startup-audit
 /plugin install rn-startup-audit@rn-perf-skills
 ```
 

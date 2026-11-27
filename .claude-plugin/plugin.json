@@ -1,0 +1,17 @@
+{
+  "name": "rn-startup-audit",
+  "version": "0.1.0",
+  "description": "Find and fix React Native modules that load eagerly at startup (barrel re-exports, default imports, screen registries), with before/after cold-start measurements.",
+  "author": {
+    "name": "JF"
+  },
+  "keywords": [
+    "react-native",
+    "performance",
+    "startup",
+    "metro",
+    "barrel-files",
+    "inline-requires"
+  ],
+  "license": "MIT"
+}
